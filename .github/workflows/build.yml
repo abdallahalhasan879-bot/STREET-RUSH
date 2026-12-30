@@ -1,0 +1,67 @@
+name: Build STREET RUSH Android APK
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+    env:
+      BASE: https://github.com/godotengine/godot/releases/download/4.3-stable
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Unzip game
+        run: |
+          unzip -q STREET_RUSH.zip -d game
+          sed -i -E 's#^gradle_build/(min_sdk|target_sdk)=.*#gradle_build/\1=""#' game/STREET_RUSH_v0.3/export_presets.cfg
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install Android build tools
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "build-tools;34.0.0" "platforms;android-34" > /dev/null
+
+      - name: Download Godot and export templates
+        run: |
+          wget -q "$BASE/Godot_v4.3-stable_linux.x86_64.zip" "$BASE/Godot_v4.3-stable_export_templates.tpz"
+          unzip -q Godot_v4.3-stable_linux.x86_64.zip -d "$RUNNER_TEMP"
+          unzip -q Godot_v4.3-stable_export_templates.tpz -d "$RUNNER_TEMP/tpl"
+          mkdir -p ~/.local/share/godot/export_templates
+          mv "$RUNNER_TEMP/tpl/templates" ~/.local/share/godot/export_templates/4.3.stable
+
+      - name: Configure Godot for Android
+        run: |
+          keytool -genkeypair -keystore "$RUNNER_TEMP/debug.keystore" -storepass android -keypass android \
+            -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug"
+          mkdir -p ~/.config/godot
+          cat > ~/.config/godot/editor_settings-4.3.tres <<CFG
+          [gd_resource type="EditorSettings" format=3]
+
+          [resource]
+          export/android/android_sdk_path = "$ANDROID_HOME"
+          export/android/java_sdk_path = "$JAVA_HOME"
+          CFG
+
+      - name: Export APK
+        working-directory: game/STREET_RUSH_v0.3
+        env:
+          GODOT_ANDROID_KEYSTORE_DEBUG_PATH: ${{ runner.temp }}/debug.keystore
+          GODOT_ANDROID_KEYSTORE_DEBUG_USER: androiddebugkey
+          GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD: android
+        run: |
+          GODOT="$RUNNER_TEMP/Godot_v4.3-stable_linux.x86_64"
+          mkdir -p build
+          "$GODOT" --headless --import
+          "$GODOT" --headless --export-debug Android build/STREET_RUSH.apk
+          test -f build/STREET_RUSH.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: STREET-RUSH-Android-APK
+          path: game/STREET_RUSH_v0.3/build/STREET_RUSH.apk
+          if-no-files-found: error
